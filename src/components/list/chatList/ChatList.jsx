@@ -1,11 +1,10 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import "./chatList.css";
 import AddUser from "./addUser/AddUser";
 import { useUserStore } from "../../../lib/userStore";
-import { useEffect } from "react";
-import { doc, getDoc, onSnapshot, updateDoc } from "firebase/firestore";
-import { db } from "../../../lib/firebase";
 import { useChatStore } from "../../../lib/chatStore";
+import { db } from "../../../lib/firebase";
+import { ref, onValue, get, update } from "firebase/database";
 
 const ChatList = () => {
   const [addMode, setAddMode] = useState(false);
@@ -13,27 +12,28 @@ const ChatList = () => {
   const [inputSearch, setInputSearch] = useState("");
 
   const { currentUser } = useUserStore();
-  const { chatId, changeChat } = useChatStore();
+  const { changeChat } = useChatStore();
 
   useEffect(() => {
-    const unSub = onSnapshot(
-      doc(db, "userchats", currentUser.id),
-      async (res) => {
-        const items = res.data().chats;
+    if (!currentUser?.id) return;
 
-        const promises = items.map(async (item) => {
-          const userDocRef = doc(db, "users", item.reciverId);
-          const userDocSnap = await getDoc(userDocRef);
-          const user = userDocSnap.data();
-          return { ...item, user };
-        });
-        const chatData = await Promise.all(promises);
-        setChats(chatData.sort((a, b) => b.updatedAt - a.updatedAt));
-      }
-    );
-    return () => {
-      unSub();
-    };
+    const chatRef = ref(db, `userchats/${currentUser.id}/chats`);
+
+    const unSub = onValue(chatRef, async (snapshot) => {
+      const items = snapshot.val() || [];
+
+      const promises = items.map(async (item) => {
+        const userRef = ref(db, `users/${item.reciverId}`);
+        const userSnap = await get(userRef);
+        const user = userSnap.val();
+        return { ...item, user };
+      });
+
+      const chatData = await Promise.all(promises);
+      setChats(chatData.sort((a, b) => b.updatedAt - a.updatedAt));
+    });
+
+    return () => unSub();
   }, [currentUser.id]);
 
   const handleSelect = async (chat) => {
@@ -42,82 +42,42 @@ const ChatList = () => {
       return rest;
     });
 
-    const chatIndex = userChats.findIndex(
-      (item) => item.chatId === chat.chatId
-    );
+    const chatIndex = userChats.findIndex((item) => item.chatId === chat.chatId);
 
-    userChats[chatIndex].isSeen = true;
-
-    const userChatRef = doc(db, "userchats", currentUser.id);
-
-    try {
-      await updateDoc(userChatRef, {
-        chats: userChats,
-      });
-      changeChat(chat.chatId, chat.user);
-    } catch (error) {
-      console.log("Error", error);
+    if (chatIndex !== -1) {
+      userChats[chatIndex].isSeen = true;
+      const userChatRef = ref(db, `userchats/${currentUser.id}`);
+      try {
+        await update(userChatRef, { chats: userChats });
+        changeChat(chat.chatId, chat.user);
+      } catch (err) {
+        console.log(err);
+      }
     }
   };
 
   const filteredChats = chats.filter((c) =>
-    c.user.username.toLowerCase().includes(inputSearch.toLowerCase())
+    c.user?.username?.toLowerCase().includes(inputSearch.toLowerCase())
   );
 
   return (
-    <div className="chatList scrollbar-hide">
-      {/* Search */}
+    <div className="chatList">
       <div className="search">
         <div className="searchBar">
-          <img src="./search.png" alt="search-image" />
-          <input
-            type="text"
-            placeholder="Search..."
-            onChange={(e) => setInputSearch(e.target.value)}
-          />
+          <img src="./search.png" alt="" />
+          <input type="text" placeholder="Search..." onChange={(e) => setInputSearch(e.target.value)} />
         </div>
-        <img
-          src={addMode ? "./minus.png" : "./plus.png"}
-          alt="plus-icon"
-          className="add"
-          onClick={() => setAddMode((prev) => !prev)}
-        />
+        <img src={addMode ? "./minus.png" : "./plus.png"} className="add" onClick={() => setAddMode(!addMode)} />
       </div>
-      {/* Chat */}
-      {filteredChats.length > 0 ? (
-        filteredChats.map((chat) => (
-          <div
-            key={chat.chatId}
-            className="item"
-            onClick={() => handleSelect(chat)}
-            style={{
-              backgroundColor: chat?.isSeen ? "transparent" : "#5183fe",
-            }}
-          >
-            <img
-              src={
-                chat.user.blocked.includes(currentUser.id)
-                  ? "./avatar.png"
-                  : chat.user.avatar || "./avatar.png"
-              }
-              alt="user-image"
-            />
-            <div className="texts">
-              <span>
-                {chat.user.blocked.includes(currentUser.id)
-                  ? "User"
-                  : chat.user.username}
-              </span>
-              <p>{chat.lastMessage}</p>
-            </div>
+      {filteredChats.map((chat) => (
+        <div key={chat.chatId} className="item" onClick={() => handleSelect(chat)} style={{ backgroundColor: chat?.isSeen ? "transparent" : "#5183fe" }}>
+          <img src={chat.user?.avatar || "./avatar.png"} alt="" />
+          <div className="texts">
+            <span>{chat.user?.username}</span>
+            <p>{chat.lastMessage}</p>
           </div>
-        ))
-      ) : (
-        <div>
-          <p style={{ textAlign: "center" }}>Nothing matched</p>
         </div>
-      )}
-
+      ))}
       {addMode && <AddUser setAddMode={setAddMode} />}
     </div>
   );

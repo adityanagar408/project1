@@ -1,72 +1,95 @@
-import React from "react";
+import React, { useState } from "react";
 import "./addUser.css";
-import {
-  arrayUnion,
-  collection,
-  doc,
-  getDocs,
-  query,
-  serverTimestamp,
-  setDoc,
-  updateDoc,
-  where,
-} from "firebase/firestore";
 import { db } from "../../../../lib/firebase";
-import { useState } from "react";
+import { 
+  ref, 
+  query, 
+  orderByChild, 
+  equalTo, 
+  get, 
+  set, 
+  push, 
+  update 
+} from "firebase/database"; // Realtime DB imports
 import { useUserStore } from "../../../../lib/userStore";
 
 const AddUser = ({ setAddMode }) => {
   const [user, setUser] = useState(null);
   const { currentUser } = useUserStore();
+
   const handleSearch = async (e) => {
     e.preventDefault();
     const formData = new FormData(e.target);
     const username = formData.get("username");
 
     try {
-      const userRef = collection(db, "users");
-      const q = query(userRef, where("username", "==", username));
-      const querySnapShot = await getDocs(q);
+      // Realtime Database query to find user by username
+      const userRef = ref(db, "users");
+      const q = query(userRef, orderByChild("username"), equalTo(username));
+      const querySnapShot = await get(q);
 
-      if (!querySnapShot.empty) {
-        setUser(querySnapShot.docs[0].data());
+      if (querySnapShot.exists()) {
+        // Realtime DB query results return an object where key is the UID
+        const data = querySnapShot.val();
+        const userId = Object.keys(data)[0];
+        setUser({ ...data[userId], id: userId });
+      } else {
+        setUser(null);
+        console.log("User not found");
       }
     } catch (err) {
-      console.log("Error", err);
+      console.log("Error searching user:", err);
     }
   };
 
   const handleAdd = async () => {
-    const chatRef = collection(db, "chats");
-    const userChatsRef = collection(db, "userchats");
+    if (!user) return;
+
     try {
-      const newChatRef = doc(chatRef);
-      await setDoc(newChatRef, {
-        createdAt: serverTimestamp(),
+      // 1. Create a unique chat ID
+      const chatListRef = ref(db, "chats");
+      const newChatRef = push(chatListRef);
+      const newChatId = newChatRef.key;
+
+      // 2. Initialize the chat messages branch
+      await set(newChatRef, {
+        createdAt: Date.now(),
         messages: [],
       });
 
-      await updateDoc(doc(userChatsRef, user.id), {
-        chats: arrayUnion({
-          chatId: newChatRef.id,
-          lastMessage: "",
-          reciverId: currentUser.id,
-          updatedAt: Date.now(),
-        }),
+      // 3. Update userchats for the found user (Receiver)
+      const receiverChatRef = ref(db, `userchats/${user.id}`);
+      const receiverSnap = await get(receiverChatRef);
+      const receiverData = receiverSnap.val() || { chats: [] };
+      
+      const updatedReceiverChats = receiverData.chats ? [...receiverData.chats] : [];
+      updatedReceiverChats.push({
+        chatId: newChatId,
+        lastMessage: "",
+        reciverId: currentUser.id,
+        updatedAt: Date.now(),
       });
 
-      await updateDoc(doc(userChatsRef, currentUser.id), {
-        chats: arrayUnion({
-          chatId: newChatRef.id,
-          lastMessage: "",
-          reciverId: user.id,
-          updatedAt: Date.now(),
-        }),
+      await update(receiverChatRef, { chats: updatedReceiverChats });
+
+      // 4. Update userchats for the Current User (Sender)
+      const currentUserChatRef = ref(db, `userchats/${currentUser.id}`);
+      const currentUserSnap = await get(currentUserChatRef);
+      const currentUserData = currentUserSnap.val() || { chats: [] };
+
+      const updatedCurrentUserChats = currentUserData.chats ? [...currentUserData.chats] : [];
+      updatedCurrentUserChats.push({
+        chatId: newChatId,
+        lastMessage: "",
+        reciverId: user.id,
+        updatedAt: Date.now(),
       });
+
+      await update(currentUserChatRef, { chats: updatedCurrentUserChats });
 
       setAddMode(false);
     } catch (error) {
-      console.log("Error", error);
+      console.log("Error adding user:", error);
     }
   };
 

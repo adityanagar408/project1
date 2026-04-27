@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { db } from "./firebase";
-import { doc, getDoc } from "firebase/firestore";
+import { ref, get } from "firebase/database";
 
 export const useUserStore = create((set) => ({
   currentUser: null,
@@ -8,18 +8,18 @@ export const useUserStore = create((set) => ({
   fetchUserInfo: async (uid) => {
     if (!uid) return set({ currentUser: null, isLoading: false });
 
-    const docRef = doc(db, "users", uid);
-    const docSnap = await getDoc(docRef);
-
-    if (docSnap.exists()) {
-      set({ currentUser: docSnap.data(), isLoading: false });
-    } else {
-      set({ currentUser: null, isLoading: false });
-    }
     try {
-    } catch (error) {
-      console.log("userStoreError", error);
-      return set({ currentUser: null, isLoading: false });
+      const userRef = ref(db, `users/${uid}`);
+      const snapshot = await get(userRef);
+
+      if (snapshot.exists()) {
+        set({ currentUser: snapshot.val(), isLoading: false });
+      } else {
+        set({ currentUser: null, isLoading: false });
+      }
+    } catch (err) {
+      console.log(err);
+      set({ currentUser: null, isLoading: false });
     }
   },
 }));
